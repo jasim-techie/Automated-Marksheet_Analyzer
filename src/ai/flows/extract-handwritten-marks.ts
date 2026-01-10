@@ -97,7 +97,7 @@ const extractHandwrittenMarksFlow = ai.defineFlow(
         return output!
     } catch (error: any) {
         console.error("AI marks extraction failed:", error);
-        throw new Error("AI_EXTRACTION_FAILED");
+        throw new Error("MARK_EXTRACTION_FAILED");
     }
   },
 )

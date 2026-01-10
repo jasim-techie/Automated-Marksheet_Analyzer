@@ -487,16 +487,23 @@ const SemCreditsTable: React.FC<{
     qNums.reduce((sum, qNum) => sum + (Number.parseInt(getMark(qNum)) || 0), 0)
 
   const partATotal = calculateTotal(config.structure.partA)
-  const partBTotals = config.structure.partB.map((part) => ({
-    question: part.question,
-    totalA: calculateTotal(part.options.A),
-    totalB: calculateTotal(part.options.B),
-  }))
+  const partBTotals = config.structure.partB.map((part) => {
+    const questionSubParts = (option: string) => ["i", "ii", "iii"].map(p => `${part.question}${option}(${p})`);
+    return {
+        question: part.question,
+        totalA: calculateTotal(questionSubParts('a')),
+        totalB: calculateTotal(questionSubParts('b')),
+    };
+  });
 
-  const partCTotal =
-    config.structure.partC && config.structure.partC.length > 0
-      ? calculateTotal(config.structure.partC[0].options.A.concat(config.structure.partC[0].options.B))
-      : 0
+  const partCQuestion = config.structure.partC?.[0];
+  const partCTotal = partCQuestion
+    ? calculateTotal(
+        ["i", "ii", "iii"]
+            .map(p => `${partCQuestion.question}a(${p})`)
+            .concat(["i", "ii", "iii"].map(p => `${partCQuestion.question}b(${p})`))
+      )
+    : 0;
 
   return (
     <table className="w-full border-collapse border-2 border-gray-600">
@@ -1244,3 +1251,5 @@ export default function ComparePage() {
     </Suspense>
   )
 }
+
+    
