@@ -1,16 +1,25 @@
-
 "use server"
 
 /**
  * @fileOverview Extracts handwritten marks and RRN from an image of a marksheet.
  *
- * - extractHandwrittenMarks - A function to extract marks and RRN from a marksheet image.
- * - ExtractHandwrittenMarksInput - The input type for the extractHandwrittenMarks function.
- * - ExtractHandwrittenMarksOutput - The output type for the extractHandwrittenMarks function.
+ * - extractHandwrittenMarks - A function that executes the Genkit Flow for mark extraction.
+ * - ExtractHandwrittenMarksInput - The input type for the extraction process.
+ * - ExtractHandwrittenMarksOutput - The return type for the extraction process.
  */
 
-import { ai } from "@/ai/ai-instance"
+import { ai, aiInstances } from "@/ai/ai-instance"
 import { z } from "genkit"
+
+// --- KEY USAGE TRACKER ---
+// This stays in server memory and dynamically updates in your terminal.
+const keyStats = [
+  { key: 1, processed: 0, estimatedRemaining: 20, status: "ACTIVE" },
+  { key: 2, processed: 0, estimatedRemaining: 20, status: "STANDBY" },
+  { key: 3, processed: 0, estimatedRemaining: 20, status: "STANDBY" },
+  { key: 4, processed: 0, estimatedRemaining: 20, status: "STANDBY" },
+  { key: 5, processed: 0, estimatedRemaining: 20, status: "STANDBY" },
+];
 
 const ExtractHandwrittenMarksInputSchema = z.object({
   photoUrl: z.string().describe("The URL of the marksheet image."),
@@ -33,33 +42,14 @@ const ExtractHandwrittenMarksOutputSchema = z.object({
 })
 export type ExtractHandwrittenMarksOutput = z.infer<typeof ExtractHandwrittenMarksOutputSchema>
 
-export async function extractHandwrittenMarks(
-  input: ExtractHandwrittenMarksInput,
-): Promise<ExtractHandwrittenMarksOutput> {
-  return extractHandwrittenMarksFlow(input)
-}
-
-const extractMarksPrompt = ai.definePrompt({
+// Define the prompt configuration
+const promptConfig = {
   name: "extractMarksPrompt",
-  model: 'googleai/gemini-2.5-flash',
   input: {
-    schema: z.object({
-      photoUrl: z.string().describe("The URL of the marksheet image."),
-    }),
+    schema: ExtractHandwrittenMarksInputSchema,
   },
   output: {
-    schema: z.object({
-      rollNumber: z.string().describe("The Roll Registration Number (RRN) of the student."),
-      name: z.string().describe("The name of the student."),
-      courseCode: z.string().describe("The course code of the marksheet."),
-      marks: z.array(
-        z.object({
-          questionNumber: z.string().describe("The question number."),
-          mark: z.string().describe("The mark obtained for the question."),
-        }),
-      ),
-      totalMarks: z.string().describe("The total marks obtained by the student."),
-    }),
+    schema: ExtractHandwrittenMarksOutputSchema,
   },
   prompt: `You are an AI expert in extracting data from mark sheets.
 
@@ -83,8 +73,13 @@ Output the result in JSON format, including:
 
 Do not provide any additional explanation or commentary outside the JSON output.
 `,
-})
+}
 
+// Generate an array of prompts, one for each AI instance/key
+const prompts = aiInstances.map((instance) => instance.definePrompt(promptConfig));
+
+// --- THE GENKIT FLOW ---
+// Wrapping the logic in a flow allows for better tracking in Genkit Studio.
 const extractHandwrittenMarksFlow = ai.defineFlow(
   {
     name: "extractHandwrittenMarksFlow",
@@ -92,12 +87,60 @@ const extractHandwrittenMarksFlow = ai.defineFlow(
     outputSchema: ExtractHandwrittenMarksOutputSchema,
   },
   async (input) => {
-    try {
-        const { output } = await extractMarksPrompt(input)
-        return output!
-    } catch (error: any) {
-        console.error("AI marks extraction failed:", error);
+    // Loop through all available AI instances (keys)
+    for (let i = 0; i < prompts.length; i++) {
+      try {
+        // Only update status if it wasn't exhausted
+        if (keyStats[i].status !== "EXHAUSTED") {
+          keyStats[i].status = "ACTIVE";
+        }
+        
+        const { output } = await prompts[i](input);
+        
+        // --- UPDATE STATS ON SUCCESS ---
+        keyStats[i].processed += 1;
+        keyStats[i].estimatedRemaining = Math.max(0, 20 - keyStats[i].processed); 
+        
+        console.log(`\n[SERVER] ✅ Processed successfully with Key ${i + 1}`);
+        console.table(keyStats); 
+
+        return output!;
+      } catch (error: any) {
+        // LOG REAL ERROR IN TERMINAL FOR DEVELOPER
+        console.error(`[SERVER] Attempt with Key ${i + 1} failed.`);
+        console.error(`[SERVER] Technical Error:`, error);
+        
+        const isQuotaError = error.status === 'RESOURCE_EXHAUSTED' || error.code === 429;
+
+        if (isQuotaError) {
+          // --- UPDATE STATS ON QUOTA HIT ---
+          keyStats[i].status = "EXHAUSTED";
+          keyStats[i].estimatedRemaining = 0; 
+          
+          console.warn(`\n[SERVER] ⚠️ Quota hit on Key ${i + 1}. Rotating to next available key...`);
+          console.table(keyStats);
+
+          // If we have more keys to try, continue to next key
+          if (i < prompts.length - 1) {
+            continue; 
+          }
+        }
+
+        // If we reach here, it's either a final key failure or a non-quota error
+        console.error("[SERVER] Fatal extraction error or all available keys exhausted.");
         throw new Error("MARK_EXTRACTION_FAILED");
+      }
     }
-  },
-)
+    
+    throw new Error("MARK_EXTRACTION_FAILED");
+  }
+);
+
+/**
+ * Executes the mark extraction process using the Genkit Flow.
+ */
+export async function extractHandwrittenMarks(
+  input: ExtractHandwrittenMarksInput,
+): Promise<ExtractHandwrittenMarksOutput> {
+  return extractHandwrittenMarksFlow(input);
+}

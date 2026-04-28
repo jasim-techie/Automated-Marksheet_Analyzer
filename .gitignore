@@ -73,7 +73,7 @@ web_modules/
 .yarn-integrity
 
 # dotenv environment variable files
-.env
+#!.env
 .env.development.local
 .env.test.local
 .env.production.local
@@ -139,5 +139,8 @@ dist
 # .gitignore (check this file in your root folder)
 .next/
 node_modules/
-.env
+# .env -> Commented out to allow pushing as requested
+#!.env 
 dist/
+connection/
+mark-ai/
